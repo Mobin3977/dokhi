@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>هشدار</title>
+<style>
+  * { -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#000; color:#fff;
+    font-family: Tahoma, Vazirmatn, sans-serif; user-select:none; -webkit-user-select:none;
+    touch-action:none; overscroll-behavior:none; }
+  .screen { position:fixed; top:0; left:0; width:100%; height:100vh; height:100dvh;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:20px; box-sizing:border-box; }
+  #start button { font-size:22px; padding:16px 40px; border:0; border-radius:12px; background:#2d7ff9; color:#fff; margin-top:16px; }
+  #alarm { display:none; animation: flash .5s steps(1) infinite; z-index:10; }
+  @keyframes flash { 0%{background:#d00000} 50%{background:#5a0000} }
+  .icon { font-size:110px; animation: shake .15s infinite; }
+  @keyframes shake { 0%{transform:translate(4px,0) rotate(-3deg)} 50%{transform:translate(-4px,0) rotate(3deg)} 100%{transform:translate(4px,0) rotate(-3deg)} }
+  h1 { font-size:32px; margin:10px 0; text-shadow:0 0 12px #000; }
+  p  { font-size:20px; margin:6px 0; }
+  #timer { font-size:80px; font-weight:bold; margin-top:20px; font-variant-numeric: tabular-nums; }
+  #end { display:none; background:#0a7d2c; z-index:20; }
+  #end h1 { font-size:42px; }
+</style>
+</head>
+<body>
+
+<div id="start" class="screen">
+  <p>برای مشاهده‌ی محتوا روی دکمه بزنید</p>
+  <button id="go">مشاهده</button>
+</div>
+
+<div id="alarm" class="screen">
+  <div class="icon">⚠️</div>
+  <h1>خطر! گوشی شما در حال منفجر شدن است!</h1>
+  <p>🔥 دمای باتری بحرانی است 🔥</p>
+  <p>انفجار تا:</p>
+  <div id="timer">60</div>
+</div>
+
+<div id="end" class="screen">
+  <div style="font-size:90px">😂</div>
+  <h1>شوخی بود!</h1>
+  <p>گوشیت سالمه، نترس 😄</p>
+</div>
+
+<script>
+const DURATION = 60; // ثانیه
+let locked = false, audioEl, countTimer, wakeLock;
+
+/* ساخت فایل WAV آژیر (برای اینکه روی آیفون حتی در حالت سایلنت هم پخش بشه) */
+function makeSirenWav() {
+  const rate = 22050, seconds = 1.6, n = Math.floor(rate * seconds);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0,'RIFF'); v.setUint32(4, 36 + n*2, true); w(8,'WAVE'); w(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  w(36,'data'); v.setUint32(40, n*2, true);
+  let phase = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const f = (Math.floor(t / 0.4) % 2 === 0) ? 500 : 1100; // بوق سریع بالا/پایین
+    phase += f / rate; phase %= 1;
+    const s = phase < 0.5 ? 1 : -1;                          // موج مربعی بلند
+    v.setInt16(44 + i*2, s * 0.95 * 32767, true);
+  }
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
+function startSiren() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
+  audioEl = new Audio(makeSirenWav());
+  audioEl.loop = true;
+  audioEl.volume = 1;
+  audioEl.setAttribute('playsinline', '');
+  audioEl.play().catch(()=>{});
+}
+function stopSiren() { try { audioEl.pause(); audioEl.src = ''; } catch(e){} }
+
+function lockUI() {
+  locked = true;
+  history.pushState(null, '', location.href);
+  window.addEventListener('popstate', () => { if (locked) history.pushState(null, '', location.href); });
+  window.addEventListener('beforeunload', e => { if (locked) { e.preventDefault(); e.returnValue = ''; } });
+  ['contextmenu','selectstart','dragstart','gesturestart','gesturechange','keydown'].forEach(ev =>
+    document.addEventListener(ev, e => { if (locked) e.preventDefault(); }));
+  document.addEventListener('touchmove', e => { if (locked) e.preventDefault(); }, { passive:false });
+  // اگر صدا به هر دلیل قطع شد (مثلاً تماس یا برگشت به صفحه) دوباره پخش کن
+  document.addEventListener('visibilitychange', () => {
+    if (locked && !document.hidden && audioEl) audioEl.play().catch(()=>{});
+  });
+}
+
+document.getElementById('go').addEventListener('click', async () => {
+  document.getElementById('start').style.display = 'none';
+  document.getElementById('alarm').style.display = 'flex';
+
+  startSiren();                                   // باید مستقیم داخل همین لمس شروع بشه (قانون iOS)
+  lockUI();
+  if (navigator.vibrate) navigator.vibrate(Array(60).fill([500,200]).flat()); // فقط اندروید
+  try { await document.documentElement.requestFullscreen(); } catch(e){}      // آیفون پشتیبانی نمی‌کنه، مشکلی نیست
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch(e){}    // صفحه خاموش نشه
+
+  const endAt = Date.now() + DURATION * 1000;
+  const timerEl = document.getElementById('timer');
+  countTimer = setInterval(() => {
+    const left = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+    timerEl.textContent = left;
+    if (left <= 0) finish();
+  }, 250);
+});
+
+function finish() {
+  locked = false;
+  clearInterval(countTimer);
+  stopSiren();
+  try { wakeLock && wakeLock.release(); } catch(e){}
+  if (navigator.vibrate) navigator.vibrate(0);
+  if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  document.getElementById('alarm').style.display = 'none';
+  document.getElementById('end').style.display = 'flex';
+}
+
+document.addEventListener('fullscreenchange', () => {
+  if (locked && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+});
+</script>
+</body>
+</html>
